@@ -13,6 +13,8 @@ rebuilt from scratch on Vim 9's text-property virtual text (`prop_add()` with `t
 ![textprop](https://img.shields.io/badge/requires-%2Btextprop-019733)
 ![license](https://img.shields.io/badge/license-MIT-blue)
 
+<img width="1152" height="648" alt="croppedvimline-errors" src="https://github.com/user-attachments/assets/caa798cc-e1d0-4468-a882-03e3846cab60" />
+
 ## Self-contained by design
 
 Most diagnostic plugins need you to install a linter or language server per
