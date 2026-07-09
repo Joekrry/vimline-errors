@@ -12,6 +12,7 @@ const PRESETS: dict<dict<any>> = {
     error: '',
     warn: '',
     info: '',
+    fix: '',
   },
   simple: {
     arrow: '>',
@@ -20,6 +21,7 @@ const PRESETS: dict<dict<any>> = {
     error: 'E:',
     warn: 'W:',
     info: 'I:',
+    fix: '[fix]',
   },
   minimal: {
     arrow: '',
@@ -28,6 +30,7 @@ const PRESETS: dict<dict<any>> = {
     error: '',
     warn: '',
     info: '',
+    fix: '',
   },
 }
 

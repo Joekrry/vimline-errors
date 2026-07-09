@@ -14,6 +14,10 @@ endif
 command -nargs=1 -complete=customlist,vimline_errors#CompleteCommand
   \ VimlineErrors call vimline_errors#Command(<q-args>)
 
+# Apply the fix-it under the cursor. No default keymap (so we don't steal a key);
+# bind it yourself, e.g.  nmap <leader>f <Plug>(vimline-errors-fix)
+nnoremap <silent> <Plug>(vimline-errors-fix) <Cmd>call vimline_errors#ApplyFix()<CR>
+
 augroup vimline_errors
   autocmd!
   # Re-render when the cursor moves (cursor-only mode) or colours change.

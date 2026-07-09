@@ -19,8 +19,8 @@ const PY_SNIPPET = 'import sys; f = sys.argv[1]; compile(open(f).read(), f, "exe
 
 const CHECKERS: dict<dict<any>> = {
   python:     {exe: 'python3', ext: '.py',  args: ['-c', PY_SNIPPET], parser: 'python'},
-  c:          {exe: 'gcc',     ext: '.c',   args: ['-fsyntax-only', '-Wall'], parser: 'gcc'},
-  cpp:        {exe: 'g++',     ext: '.cpp', args: ['-fsyntax-only', '-Wall'], parser: 'gcc'},
+  c:          {exe: 'gcc',     ext: '.c',   args: ['-fsyntax-only', '-Wall', '-fdiagnostics-parseable-fixits'], parser: 'gcc'},
+  cpp:        {exe: 'g++',     ext: '.cpp', args: ['-fsyntax-only', '-Wall', '-fdiagnostics-parseable-fixits'], parser: 'gcc'},
   javascript: {exe: 'node',    ext: '.js',  args: ['--check'], parser: 'node'},
   sh:         {exe: 'bash',    ext: '.sh',  args: ['-n'], parser: 'bash'},
   bash:       {exe: 'bash',    ext: '.sh',  args: ['-n'], parser: 'bash'},
@@ -54,13 +54,57 @@ def Diag(lnum: number, col: number, type: string, text: string): dict<any>
   return {lnum: max([1, lnum]), col: max([1, col]), type: type, text: text}
 enddef
 
-# gcc/g++: "file.c:LINE:COL: error|warning: message"
+# Decode a gcc fix-it replacement string. gcc C-escapes it inside double
+# quotes; we only need the handful of escapes it actually emits.
+def UnescapeFixit(s: string): string
+  var r = substitute(s, '\\\\', "\x01", 'g')   # protect literal backslashes
+  r = substitute(r, '\\n', "\n", 'g')
+  r = substitute(r, '\\t', "\t", 'g')
+  r = substitute(r, '\\"', '"', 'g')
+  r = substitute(r, "\x01", '\', 'g')
+  return r
+enddef
+
+# Build a short, human label for a fix from its range + replacement.
+def FixLabel(fix: dict<any>): string
+  var shown = substitute(fix.replacement, "\n", '\\n', 'g')
+  shown = substitute(shown, "\t", '\\t', 'g')
+  if empty(fix.replacement)
+    return 'remove'
+  elseif fix.col == fix.end_col && fix.lnum == fix.end_lnum
+    return $'insert "{shown}"'
+  endif
+  return $'replace with "{shown}"'
+enddef
+
+# gcc/g++ diagnostics, plus machine-readable fix-its emitted by
+# -fdiagnostics-parseable-fixits:
+#   "file.c:LINE:COL: error|warning: message"
+#   fix-it:"file.c":{L:C-L:C}:"replacement"
+# A fix-it belongs to the diagnostic that most recently preceded it (its range
+# may sit on a different line than the message, so we attach by order, not line).
 def ParseGcc(lines: list<string>): list<dict<any>>
   var out: list<dict<any>> = []
+  var lastIdx = -1
   for raw in lines
-    var m = matchlist(StripAnsi(raw), '\v^.*:(\d+):(\d+): (error|warning): (.+)$')
+    var clean = StripAnsi(raw)
+    var m = matchlist(clean, '\v^.*:(\d+):(\d+): (error|warning): (.+)$')
     if !empty(m)
       out->add(Diag(str2nr(m[1]), str2nr(m[2]), m[3] ==# 'error' ? 'E' : 'W', m[4]))
+      lastIdx = len(out) - 1
+      continue
+    endif
+    var f = matchlist(clean, '\vfix-it:".*":\{(\d+):(\d+)-(\d+):(\d+)\}:"(.*)"$')
+    if !empty(f) && lastIdx >= 0 && !has_key(out[lastIdx], 'fix')
+      var fix = {
+        lnum: str2nr(f[1]),
+        col: str2nr(f[2]),
+        end_lnum: str2nr(f[3]),
+        end_col: str2nr(f[4]),
+        replacement: UnescapeFixit(f[5]),
+      }
+      fix.label = FixLabel(fix)
+      out[lastIdx].fix = fix
     endif
   endfor
   return out

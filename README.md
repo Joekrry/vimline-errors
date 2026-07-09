@@ -6,6 +6,8 @@ inspired by [rachartier/tiny-inline-diagnostic.nvim](https://github.com/racharti
 
 rebuilt from scratch on Vim 9's text-property virtual text (`prop_add()` with `text_align`) since Vim has no extmarks API.
 
+Inline diagnostics in native Vim have a long lineage - [Syntastic](https://github.com/vim-syntastic/syntastic) (sign-column errors), [ALE](https://github.com/dense-analysis/ale) and [Neomake](https://github.com/neomake/neomake) (async linting), and pure-Vimscript LSP clients like [vim-lsp](https://github.com/prabirshrestha/vim-lsp) and [vim-lsc](https://github.com/natebosch/vim-lsc); vimline-errors builds on that history with a zero-setup, compiler-driven source and one-keystroke fix-its.
+
 **Feel free to contribute!**
 
 ![style](https://img.shields.io/badge/style-inline--virtual--text-blue)
@@ -114,6 +116,35 @@ Key options (`:help vimline-errors-config` for the rest):
 - **`throttle`** - ms to debounce re-rendering on cursor movement.
 - **`disabled_ft`** - filetypes to never check.
 
+## One-keystroke fixes
+
+When the built-in source runs **gcc/g++** (C/C++), vimline-errors reads the
+machine-applicable fix-its gcc emits and lets you apply them with a single
+keystroke - insert a missing token, rename to a "did you mean" suggestion, or
+remove a token. No other plain-Vim diagnostic plugin applies these for you.
+
+A diagnostic that carries a fix advertises it inline with a wrench glyph and a
+short label:
+
+```
+❯  expected ';' before '}' token   insert ";"
+```
+
+Put the cursor on that line and run `:VimlineErrors fix`, or bind the provided
+mapping (no default key is taken):
+
+```vim
+nmap <leader>f <Plug>(vimline-errors-fix)
+```
+
+The fix is applied against the buffer snapshot the checker last ran on. If
+you've edited since that check, the apply is **refused** and a fresh check runs
+instead - a stale column can never corrupt the buffer. Only single-line fixes
+are applied for now (the common case: insert `;`/`)`, rename an identifier);
+multi-line fixes are reported but skipped.
+
+Rust (`rustc --error-format=json`) and clang JSON fix-its are natural next steps.
+
 ## Rich linting via ALE
 
 The built-in checkers report **errors**. If you want full linting (style,
@@ -134,16 +165,19 @@ checkers, and takes over `g:ale_virtualtext_cursor` to avoid duplicate display
 
 | preset    | look |
 |-----------|------|
-| `modern`  | nerdfont icons, `❯` arrow, `│`/`└` connectors |
-| `simple`  | ASCII `E:`/`W:`/`I:` labels, `>` arrow, `\|`/`` `- `` connectors |
-| `minimal` | just the message text, no icons or arrow |
+| `modern`  | nerdfont icons, `❯` arrow, `│`/`└` connectors, `` fix glyph |
+| `simple`  | ASCII `E:`/`W:`/`I:` labels, `>` arrow, `\|`/`` `- `` connectors, `[fix]` |
+| `minimal` | just the message text, no icons, arrow, or fix hint |
+
+Set the `fix` glyph empty to hide the inline fix-it hint (the fix still applies
+via `:VimlineErrors fix`).
 
 Override individual glyphs without a preset:
 
 ```vim
 let g:vimline_errors_config = {
 \ 'signs': {'arrow': '->', 'vertical': '|', 'vertical_end': '`-',
-\           'error': 'E', 'warn': 'W', 'info': 'I'},
+\           'error': 'E', 'warn': 'W', 'info': 'I', 'fix': '[fix]'},
 \ }
 ```
 
@@ -164,12 +198,14 @@ highlight VimlineError guifg=#ff5555 ctermfg=203
 :VimlineErrors toggle
 :VimlineErrors toggle_cursor_only
 :VimlineErrors toggle_all_diags_on_cursorline
+:VimlineErrors fix
 :VimlineErrors reset
 ```
 
 ```vim
 nnoremap <leader>de <Cmd>VimlineErrors enable<CR>
 nnoremap <leader>dt <Cmd>VimlineErrors toggle<CR>
+nmap <leader>f <Plug>(vimline-errors-fix)
 ```
 
 ## API
@@ -180,6 +216,7 @@ call vimline_errors#Enable()  |  #Disable()  |  #Toggle()
 call vimline_errors#ToggleCursorOnly()  |  #ToggleAllDiagsOnCursorline()
 call vimline_errors#RunCheck(bufnr('%'))       " force a re-check (builtin source)
 call vimline_errors#RenderBuffer(bufnr('%'))   " force a re-render
+call vimline_errors#ApplyFix()                 " apply the fix-it under the cursor
 echo vimline_errors#GetConfig()
 echo vimline_errors#GetDiagnosticUnderCursor()
 ```
@@ -190,6 +227,9 @@ These will be developed as I continue building it. For now, feel free to contrib
 
 - **Errors, not lint.** Built-in mode catches errors the compiler/interpreter
   reports; it doesn't do style/warning linting (use `source: 'ale'` for that).
+- **Fix-its are gcc/g++ only** (C/C++) for now, single-line, and assume
+  ASCII columns - fine for the common cases (insert punctuation, rename an
+  identifier). Rust/clang JSON fix-its are planned.
 - **Syntax errors are one-at-a-time** for interpreted languages (the parser
   stops at the first). Compiled languages (C/C++) report several at once.
 - **EOF errors** (e.g. a missing `fi`/`}` reported "at end of file") land on a

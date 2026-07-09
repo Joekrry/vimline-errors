@@ -207,9 +207,32 @@ loads, or use an |ColorScheme| autocmd. Defaults: >
             toggle                          Toggle enabled state.
             toggle_cursor_only              Toggle |cursor_only|.
             toggle_all_diags_on_cursorline  Toggle |show_all_diags_on_cursorline|.
+            fix                             Apply the fix-it under the cursor
+                                             (see |vimline-errors-fixits|).
             reset                           Reload the config passed to the
                                              last |vimline_errors#Setup()|
                                              call and re-render.
+
+                                                    *vimline-errors-fixits*
+One-keystroke fix-its ~
+
+When the built-in source runs gcc/g++ (filetypes `c` and `cpp`), it reads the
+machine-applicable fix-its gcc emits (via `-fdiagnostics-parseable-fixits`):
+inserting a missing token, renaming to a "did you mean" suggestion, or removing
+a token. When a diagnostic carries one, the inline message advertises it with
+the `fix` preset glyph and a short label, e.g.: >
+
+    ❯  expected ';' before '}' token   insert ";"
+<
+Put the cursor on that line and apply it with `:VimlineErrors fix`, or bind the
+provided mapping (no default key is taken): >
+
+    nmap <leader>f <Plug>(vimline-errors-fix)
+<
+The fix is applied against the buffer snapshot the checker last ran on. If you
+have edited the buffer since that check, the apply is refused and a fresh check
+is scheduled instead, so a stale column can never corrupt the buffer. Only
+single-line fixes are applied; multi-line fixes are reported but skipped.
 
 ==============================================================================
 8. API                                          *vimline-errors-api*
@@ -223,6 +246,10 @@ vimline_errors#GetConfig()
 vimline_errors#GetDiagnosticUnderCursor()
         Returns the highest-priority ALE loclist item on the cursor's
         line, or `{}` if there is none.
+
+vimline_errors#ApplyFix()
+        Apply the fix-it for the diagnostic under the cursor, if any
+        (see |vimline-errors-fixits|). Built-in gcc/g++ source only.
 
 vimline_errors#Enable() / #Disable() / #Toggle()
 vimline_errors#ToggleCursorOnly() / #ToggleAllDiagsOnCursorline()

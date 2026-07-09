@@ -31,6 +31,12 @@ var warnedNoAle: bool = false
 var diagnostics: dict<list<dict<any>>> = {}
 var checkJobs: dict<job> = {}
 var checkTimers: dict<number> = {}
+# The buffer's changedtick at the moment its lines were snapshotted for the
+# in-flight check (checkTick), and the tick the currently-published diagnostics
+# were computed against (diagTick). Fix-it columns are only valid against that
+# snapshot, so ApplyFix refuses when the buffer has changed since.
+var checkTick: dict<number> = {}
+var diagTick: dict<number> = {}
 
 # ---------------------------------------------------------------------------
 # Config / setup
@@ -171,6 +177,7 @@ def FinishCheck(bufnr: number, thisJob: job, tmpfile: string, parser: string, ou
     return
   endif
   diagnostics[key] = Checkers.Parse(parser, output, tmpfile)
+  diagTick[key] = get(checkTick, key, -1)
   if enabled
     RenderBuffer(bufnr)
   endif
@@ -198,6 +205,7 @@ export def RunCheck(bufnr: number): void
 
   var tmpfile = tempname() .. checker.ext
   writefile(getbufline(bufnr, 1, '$'), tmpfile)
+  checkTick[key] = getbufvar(bufnr, 'changedtick')
   var cmd = Checkers.Command(ft, tmpfile)
   var parser: string = checker.parser
   var output: list<string> = []
@@ -248,6 +256,56 @@ export def GetDiagnosticUnderCursor(): dict<any>
   endif
   sort(matches, ComparePriority)
   return matches[0]
+enddef
+
+# The highest-priority diagnostic on the cursor line that carries an applicable
+# fix-it, or {} if none.
+def FixableDiagUnderCursor(): dict<any>
+  var bufnr = bufnr('%')
+  var ln = line('.')
+  var matches = filter(GetDiagnostics(bufnr),
+    (_, v) => get(v, 'lnum', -1) == ln && has_key(v, 'fix'))
+  if empty(matches)
+    return {}
+  endif
+  sort(matches, ComparePriority)
+  return matches[0]
+enddef
+
+# Apply the fix-it for the diagnostic under the cursor, in one keystroke.
+# Fix columns are only valid against the buffer snapshot the checker ran on, so
+# we refuse (and re-check) if the buffer has changed since that snapshot.
+export def ApplyFix(): void
+  var bufnr = bufnr('%')
+  if config.source !=# 'builtin'
+    echomsg 'vimline-errors: fix-its are only available with the built-in source'
+    return
+  endif
+  var diag = FixableDiagUnderCursor()
+  if empty(diag)
+    echomsg 'vimline-errors: no fix available on this line'
+    return
+  endif
+  var key = string(bufnr)
+  if get(diagTick, key, -1) != getbufvar(bufnr, 'changedtick')
+    echomsg 'vimline-errors: buffer changed since last check; re-checking'
+    RunCheck(bufnr)
+    return
+  endif
+  var fix = diag.fix
+  if fix.lnum != fix.end_lnum
+    echomsg 'vimline-errors: multi-line fixes are not supported yet'
+    return
+  endif
+  var line = get(getbufline(bufnr, fix.lnum), 0, '')
+  # gcc ranges are byte columns, 1-based, [col, end_col) (end is one past).
+  # An insertion has col == end_col.
+  var newline = strpart(line, 0, fix.col - 1)
+    .. fix.replacement
+    .. strpart(line, fix.end_col - 1)
+  setbufline(bufnr, fix.lnum, newline)
+  echomsg 'vimline-errors: applied fix — ' .. get(fix, 'label', '')
+  RunCheck(bufnr)
 enddef
 
 # ---------------------------------------------------------------------------
@@ -323,8 +381,15 @@ def RenderLine(bufnr: number, lnum: number, lineItems: list<dict<any>>): void
 
   var arrow = config.signs.arrow
   var arrowPart = empty(arrow) ? '' : arrow .. ' '
+  # When gcc offers a machine-applicable fix, advertise it inline. The hint is
+  # part of the same virtual text (so it truncates last, with the message).
+  var fixHint = ''
+  var fixGlyph = get(config.signs, 'fix', '')
+  if has_key(primary, 'fix') && !empty(fixGlyph)
+    fixHint = '  ' .. fixGlyph .. ' ' .. get(primary.fix, 'label', 'fix available')
+  endif
   var text = ' ' .. arrowPart .. IconFor(get(primary, 'type', 'E'))
-    .. TrimMessage(get(primary, 'text', '')) .. suffix
+    .. TrimMessage(get(primary, 'text', '')) .. suffix .. fixHint
   text = TruncateForWindow(bufnr, lnum, text)
 
   # Belt-and-suspenders: even with the line guard above, tolerate any prop_add
@@ -492,7 +557,7 @@ export def ToggleAllDiagsOnCursorline(): void
 enddef
 
 export def CompleteCommand(_arglead: string, _cmdline: string, _cursorpos: number): list<string>
-  return ['enable', 'disable', 'toggle', 'toggle_cursor_only', 'toggle_all_diags_on_cursorline', 'reset']
+  return ['enable', 'disable', 'toggle', 'toggle_cursor_only', 'toggle_all_diags_on_cursorline', 'fix', 'reset']
 enddef
 
 export def Command(action: string): void
@@ -506,6 +571,8 @@ export def Command(action: string): void
     ToggleCursorOnly()
   elseif action ==# 'toggle_all_diags_on_cursorline'
     ToggleAllDiagsOnCursorline()
+  elseif action ==# 'fix'
+    ApplyFix()
   elseif action ==# 'reset'
     Reset()
   else
