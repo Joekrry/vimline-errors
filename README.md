@@ -201,4 +201,3 @@ See `:help vimline-errors` for full documentation.
 ## License
 
 MIT
-# vimline-errors
