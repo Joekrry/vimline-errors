@@ -1,0 +1,248 @@
+*vimline_errors.txt*  Inline diagnostic virtual text for native Vim
+
+==============================================================================
+CONTENTS                                            *vimline-errors*
+
+    1. Introduction .......... |vimline-errors-intro|
+    2. Requirements ........... |vimline-errors-requirements|
+    3. Setup ................... |vimline-errors-setup|
+    4. Configuration .......... |vimline-errors-config|
+    5. Presets ................. |vimline-errors-presets|
+    6. Highlights .............. |vimline-errors-highlights|
+    7. Commands ................ |vimline-errors-commands|
+    8. API ...................... |vimline-errors-api|
+    9. Known limitations ....... |vimline-errors-limitations|
+
+==============================================================================
+1. Introduction                                *vimline-errors-intro*
+
+vimline-errors renders error diagnostics as inline virtual text at the end of
+the offending line, styled with severity-coloured icons and arrow/connector
+glyphs, instead of the sign-column + location-list workflow Vim uses by
+default. It is a native-Vim take on the visual style of
+rachartier/tiny-inline-diagnostic.nvim (a Neovim plugin), rebuilt on top of
+Vim 9's text-property virtual text since Vim has no extmarks API.
+
+It is self-contained: by default it runs each language's own compiler or
+interpreter in check-only mode, so no linters or language servers need to be
+installed. See |vimline-errors-builtin| for the list of languages. It can
+alternatively read from ALE (|vimline-errors-ale|).
+
+==============================================================================
+2. Requirements                         *vimline-errors-requirements*
+
+  - Vim 9.0.0297 or newer, compiled with |+textprop|.
+    (Run `:echo has('patch-9.0.0297')` to check.) Virtual text via text
+    properties did not exist before this patch, so there is no fallback for
+    older Vim or Vim 8.
+  - For the built-in source: the compiler/interpreter for whichever languages
+    you edit (usually already present). Nothing else.
+  - For the ALE source only: dense-analysis/ale plus a linter/LSP.
+
+==============================================================================
+3. Setup                                       *vimline-errors-setup*
+
+No manager-specific installation steps are required beyond putting this
+repository on 'packpath' or 'runtimepath' (e.g. as a package under
+~/.vim/pack/plugins/start/vimline-errors, or via your plugin manager of
+choice). It works with zero configuration.
+
+Configure it by setting |g:vimline_errors_config| *before* the
+plugin loads (i.e. before `plug#end()` / `packadd` if you lazy-load): >
+
+    let g:vimline_errors_config = {
+    \ 'preset': 'modern',
+    \ 'cursor_only': v:true,
+    \ }
+<
+If your plugin manager loads plugins lazily and setting the global variable
+beforehand isn't practical, call |vimline_errors#Setup()| directly
+instead, any time after the plugin has loaded.
+
+						*vimline-errors-builtin*
+Built-in source ~
+The default source (`source` = 'builtin') runs the language's own
+compiler/interpreter in check-only mode and parses the errors. Supported
+filetypes and the tool each uses:
+
+    python        python3 (compile())     syntax errors
+    c             gcc -fsyntax-only        syntax + semantic errors
+    cpp           g++ -fsyntax-only        syntax + semantic errors
+    javascript    node --check             syntax errors
+    sh, bash      bash -n                  syntax errors
+    perl          perl -c                  syntax errors
+    lua           luac -p                  syntax errors
+
+Checks run on |BufReadPost|, |BufWritePost|, |InsertLeave|, and (debounced by
+|check_delay|) on every edit including while typing in insert mode
+(|TextChanged|/|TextChangedI|), so errors appear and clear as you go. If a
+language's tool is not installed, that filetype simply shows nothing. New
+languages can be added in autoload/vimline_errors/checkers.vim.
+
+						*vimline-errors-ale*
+ALE source ~
+Set `source` to 'ale' to render ALE's loclist instead of running the built-in
+checkers (useful for full style/lint coverage): >
+
+    let g:vimline_errors_config = { 'source': 'ale' }
+<
+In this mode the plugin renders the same information ALE's own
+`g:ale_virtualtext_cursor` feature can show, so to avoid duplicate/competing
+virtual text it takes over that setting while enabled (saving and restoring
+your previous value around enable/disable) — see
+|vimline-errors-manage_ale_virtualtext| to opt out.
+
+==============================================================================
+4. Configuration                              *vimline-errors-config*
+
+All keys are optional; unset keys fall back to defaults. Pass a (partial)
+dictionary to |g:vimline_errors_config| or |vimline_errors#Setup()|.
+
+    preset ~
+        "modern" (default), "simple", or "minimal". Sets `signs` (see
+        |vimline-errors-presets|). Setting `signs` explicitly
+        overrides the preset's icons.
+
+    enabled ~
+        Boolean, default `v:true`. Whether diagnostics render on startup.
+
+    source ~
+        "builtin" (default) or "ale". "builtin" runs the language's own
+        compiler/interpreter (|vimline-errors-builtin|); "ale" reads ALE's
+        loclist (|vimline-errors-ale|).
+
+    cursor_only ~
+        Boolean, default `v:false`. When false (default), every line with a
+        diagnostic is annotated, so errors stay visible until fixed. When
+        true, only the line the cursor is on is annotated.
+
+    show_all_diags_on_cursorline ~
+        Boolean, default `v:true`. When `cursor_only` is set and a line has
+        more than one diagnostic, show all of them (stacked below the
+        primary one) rather than only the highest-severity one.
+
+    multilines.enabled ~
+        Boolean, default `v:true`. Whether extra diagnostics on the same
+        line are stacked as additional virtual lines below (using
+        `text_align: 'below'`) versus collapsed into a "(+N)" count
+        suffix on the primary line.
+
+    add_messages.display_count ~
+        Boolean, default `v:true`. When multiple diagnostics share a line
+        and stacking is off (or not applicable), append " (+N)" to the
+        primary diagnostic's text.
+
+    overflow.mode ~
+        "truncate" (default) or "none". "truncate" shortens messages that
+        would run past the window's right edge, appending an ellipsis.
+
+    overflow.padding ~
+        Number, default `2`. Extra columns to reserve past the visible
+        text before truncating.
+
+    severity ~
+        List of ALE loclist type codes to render, in priority order
+        (highest severity first). Default `['E', 'W', 'I']`. Diagnostics
+        with a type not in this list are dropped entirely.
+
+    signs ~
+        Dict of `{arrow, vertical, vertical_end, error, warn, info}`
+        glyphs. Overrides the active preset when provided.
+
+    hi ~
+        Dict of `{error, warn, info, arrow}` highlight group names. See
+        |vimline-errors-highlights|.
+
+    throttle ~
+        Number, default `20`. Milliseconds to debounce re-rendering on
+        |CursorMoved|.
+
+    check_delay ~
+        Number, default `300`. Milliseconds to debounce running the built-in
+        checker while typing (|TextChanged|/|TextChangedI|), so a
+        compiler/interpreter is not spawned on every keystroke. It runs once
+        you pause. Set to 0 to check on every change.
+
+    disabled_ft ~
+        List of filetypes to never annotate. Default `[]`.
+
+    manage_ale_virtualtext ~
+                                    *vimline-errors-manage_ale_virtualtext*
+        Boolean, default `v:true`. Whether to save/override
+        `g:ale_virtualtext_cursor` while enabled. Set to `v:false` if you
+        want to manage that setting yourself.
+
+==============================================================================
+5. Presets                                   *vimline-errors-presets*
+
+    modern  ~ nerdfont-style icons ( / / ), "❯" arrow, "│"/"└" connectors.
+    simple  ~ ASCII "E:"/"W:"/"I:" labels, ">" arrow, "|"/"`-" connectors.
+    minimal ~ no icons or arrow, just the message text and connectors.
+
+==============================================================================
+6. Highlights                             *vimline-errors-highlights*
+
+                                                    *VimlineError*
+                                                    *VimlineWarn*
+                                                    *VimlineInfo*
+                                                    *VimlineArrow*
+
+Defined with `highlight default`, so they are easy to override from your
+colorscheme or vimrc — just `:highlight` them again after this plugin
+loads, or use an |ColorScheme| autocmd. Defaults: >
+
+    highlight default VimlineError guifg=#e06c75 ctermfg=204
+    highlight default VimlineWarn  guifg=#e5c07b ctermfg=180
+    highlight default VimlineInfo  guifg=#61afef ctermfg=39
+    highlight default link VimlineArrow Comment
+<
+==============================================================================
+7. Commands                                *vimline-errors-commands*
+
+                                                            *:VimlineErrors*
+:VimlineErrors {action}
+        Where {action} is one of:
+            enable                          Turn diagnostics on.
+            disable                         Turn diagnostics off and clear.
+            toggle                          Toggle enabled state.
+            toggle_cursor_only              Toggle |cursor_only|.
+            toggle_all_diags_on_cursorline  Toggle |show_all_diags_on_cursorline|.
+            reset                           Reload the config passed to the
+                                             last |vimline_errors#Setup()|
+                                             call and re-render.
+
+==============================================================================
+8. API                                          *vimline-errors-api*
+
+vimline_errors#Setup({config})
+        Merge {config} over the defaults and (re-)initialise the plugin.
+
+vimline_errors#GetConfig()
+        Returns a copy of the active, merged config dict.
+
+vimline_errors#GetDiagnosticUnderCursor()
+        Returns the highest-priority ALE loclist item on the cursor's
+        line, or `{}` if there is none.
+
+vimline_errors#Enable() / #Disable() / #Toggle()
+vimline_errors#ToggleCursorOnly() / #ToggleAllDiagsOnCursorline()
+vimline_errors#RenderBuffer({bufnr})
+        Force a re-render of one buffer, e.g. from your own autocmds.
+
+==============================================================================
+9. Known limitations                     *vimline-errors-limitations*
+
+  - Text properties are buffer-scoped, not window-scoped. If the same
+    buffer is open in two windows with the cursor on different lines,
+    `cursor_only` will show diagnostics for whichever line most recently
+    triggered a render, in both windows (Neovim's per-window extmarks
+    don't have this restriction).
+  - No background-color blending (`transparent_bg`/`blend` in the
+    upstream Neovim plugin) — terminal highlight groups only support flat
+    foreground/background colors, not alpha blending.
+  - `related diagnostics` (LSP `relatedInformation`) are not surfaced,
+    since ALE's loclist items don't carry that data.
+  - Diagnostics are read from ALE only; vim-lsp, coc.nvim, or quickfix-only
+    setups are not supported.
+
+vim:tw=78:ts=8:ft=help:norl:

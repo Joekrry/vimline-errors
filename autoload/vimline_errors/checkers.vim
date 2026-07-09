@@ -1,0 +1,167 @@
+vim9script
+
+# Built-in, dependency-light error checkers for vimline-errors.
+#
+# Each checker shells out to a language's own compiler/interpreter in a
+# "check only, don't run" mode -- tools that are already present if you write
+# that language, so no linters or language servers need to be installed.
+#
+# A checker is: { exe, ext, args, parser }
+#   exe    - executable to probe with executable() and to run
+#   ext    - temp-file extension the tool expects
+#   args   - fixed args inserted before the temp filename
+#   parser - key selecting the output parser below
+# The command run is:  [exe] + args + [tmpfile]
+
+# Python: compile() raises SyntaxError without writing any .pyc (unlike
+# py_compile), so it leaves no __pycache__ behind.
+const PY_SNIPPET = 'import sys; f = sys.argv[1]; compile(open(f).read(), f, "exec")'
+
+const CHECKERS: dict<dict<any>> = {
+  python:     {exe: 'python3', ext: '.py',  args: ['-c', PY_SNIPPET], parser: 'python'},
+  c:          {exe: 'gcc',     ext: '.c',   args: ['-fsyntax-only', '-Wall'], parser: 'gcc'},
+  cpp:        {exe: 'g++',     ext: '.cpp', args: ['-fsyntax-only', '-Wall'], parser: 'gcc'},
+  javascript: {exe: 'node',    ext: '.js',  args: ['--check'], parser: 'node'},
+  sh:         {exe: 'bash',    ext: '.sh',  args: ['-n'], parser: 'bash'},
+  bash:       {exe: 'bash',    ext: '.sh',  args: ['-n'], parser: 'bash'},
+  perl:       {exe: 'perl',    ext: '.pl',  args: ['-c'], parser: 'perl'},
+  lua:        {exe: 'luac',    ext: '.lua', args: ['-p'], parser: 'lua'},
+}
+
+export def Get(ft: string): dict<any>
+  return get(CHECKERS, ft, {})
+enddef
+
+export def SupportedFiletypes(): list<string>
+  return sort(keys(CHECKERS))
+enddef
+
+# Filetypes whose runtime is actually installed on this machine.
+export def AvailableFiletypes(): list<string>
+  return filter(SupportedFiletypes(), (_, ft) => executable(CHECKERS[ft].exe) != 0)
+enddef
+
+export def Command(ft: string, tmpfile: string): list<string>
+  var c = CHECKERS[ft]
+  return [c.exe] + c.args + [tmpfile]
+enddef
+
+def StripAnsi(line: string): string
+  return substitute(line, '\e\[[0-9;]*m', '', 'g')
+enddef
+
+def Diag(lnum: number, col: number, type: string, text: string): dict<any>
+  return {lnum: max([1, lnum]), col: max([1, col]), type: type, text: text}
+enddef
+
+# gcc/g++: "file.c:LINE:COL: error|warning: message"
+def ParseGcc(lines: list<string>): list<dict<any>>
+  var out: list<dict<any>> = []
+  for raw in lines
+    var m = matchlist(StripAnsi(raw), '\v^.*:(\d+):(\d+): (error|warning): (.+)$')
+    if !empty(m)
+      out->add(Diag(str2nr(m[1]), str2nr(m[2]), m[3] ==# 'error' ? 'E' : 'W', m[4]))
+    endif
+  endfor
+  return out
+enddef
+
+# python compile(): a traceback ending in
+#   File "<tmp>", line N
+#     <source>
+#          ^
+#   SyntaxError: message
+def ParsePython(lines: list<string>, tmpfile: string): list<dict<any>>
+  var base = fnamemodify(tmpfile, ':t')
+  var lnum = 0
+  var text = ''
+  for raw in lines
+    if stridx(raw, base) >= 0 && raw =~ 'line \d\+'
+      lnum = str2nr(matchstr(raw, 'line \zs\d\+'))
+    endif
+    var m = matchlist(raw, '\v^(\a+Error): (.+)$')
+    if !empty(m)
+      text = m[1] .. ': ' .. m[2]
+    endif
+  endfor
+  return empty(text) ? [] : [Diag(lnum, 1, 'E', text)]
+enddef
+
+# node --check: "<tmp>:LINE" then later "SyntaxError: message"
+def ParseNode(lines: list<string>, tmpfile: string): list<dict<any>>
+  var base = fnamemodify(tmpfile, ':t')
+  var lnum = 0
+  var text = ''
+  for raw in lines
+    var line = StripAnsi(raw)
+    var m = matchlist(line, '\v^.*' .. escape(base, '.') .. ':(\d+)$')
+    if !empty(m)
+      lnum = str2nr(m[1])
+    endif
+    var e = matchlist(line, '\v^(\a+Error): (.+)$')
+    if !empty(e)
+      text = e[1] .. ': ' .. e[2]
+    endif
+  endfor
+  return empty(text) ? [] : [Diag(lnum, 1, 'E', text)]
+enddef
+
+# bash -n: "file: line N: message"
+def ParseBash(lines: list<string>): list<dict<any>>
+  var out: list<dict<any>> = []
+  for raw in lines
+    var m = matchlist(raw, '\v: line (\d+): (.+)$')
+    if !empty(m)
+      out->add(Diag(str2nr(m[1]), 1, 'E', m[2]))
+    endif
+  endfor
+  return out
+enddef
+
+# perl -c: "message at file line N, near ..."
+def ParsePerl(lines: list<string>): list<dict<any>>
+  var out: list<dict<any>> = []
+  for raw in lines
+    if raw =~ 'had compilation errors'
+      continue
+    endif
+    var m = matchlist(raw, '\v^(.+) at .+ line (\d+)')
+    if !empty(m)
+      out->add(Diag(str2nr(m[2]), 1, 'E', m[1]))
+    endif
+  endfor
+  return out
+enddef
+
+# luac -p: "luac: file:LINE: message"
+def ParseLua(lines: list<string>): list<dict<any>>
+  var out: list<dict<any>> = []
+  for raw in lines
+    var m = matchlist(raw, '\v^luac:\s*.+:(\d+): (.+)$')
+    if !empty(m)
+      out->add(Diag(str2nr(m[1]), 1, 'E', m[2]))
+    endif
+  endfor
+  return out
+enddef
+
+# Parse tool output into a list of {lnum, col, type, text} diagnostics.
+# ANSI colour is stripped up front -- modern toolchains (e.g. Python 3.14, gcc)
+# colourise diagnostics even when writing to a pipe.
+export def Parse(parser: string, lines: list<string>, tmpfile: string): list<dict<any>>
+  var clean = map(copy(lines), (_, l) => StripAnsi(l))
+  if parser ==# 'gcc'
+    return ParseGcc(clean)
+  elseif parser ==# 'python'
+    return ParsePython(clean, tmpfile)
+  elseif parser ==# 'node'
+    return ParseNode(clean, tmpfile)
+  elseif parser ==# 'bash'
+    return ParseBash(clean)
+  elseif parser ==# 'perl'
+    return ParsePerl(clean)
+  elseif parser ==# 'lua'
+    return ParseLua(clean)
+  endif
+  return []
+enddef
