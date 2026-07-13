@@ -216,10 +216,13 @@ loads, or use an |ColorScheme| autocmd. Defaults: >
                                                     *vimline-errors-fixits*
 One-keystroke fix-its ~
 
-When the built-in source runs gcc/g++ (filetypes `c` and `cpp`), it reads the
-machine-applicable fix-its gcc emits (via `-fdiagnostics-parseable-fixits`):
+Every built-in language exposes a fix action. For gcc/g++ (filetypes `c` and
+`cpp`), it reads the machine-applicable fix-its gcc emits (via
+`-fdiagnostics-parseable-fixits`):
 inserting a missing token, renaming to a "did you mean" suggestion, or removing
-a token. When a diagnostic carries one, the inline message advertises it with
+a token. Other runtimes do not emit structured edits, so their clearly labelled
+fallback comments out the offending line. When a diagnostic carries a fix,
+the inline message advertises it with
 the `fix` preset glyph and a short label, e.g.: >
 
     ❯  expected ';' before '}' token   insert ";"
@@ -249,7 +252,7 @@ vimline_errors#GetDiagnosticUnderCursor()
 
 vimline_errors#ApplyFix()
         Apply the fix-it for the diagnostic under the cursor, if any
-        (see |vimline-errors-fixits|). Built-in gcc/g++ source only.
+        (see |vimline-errors-fixits|). Built-in source only.
 
 vimline_errors#Enable() / #Disable() / #Toggle()
 vimline_errors#ToggleCursorOnly() / #ToggleAllDiagsOnCursorline()

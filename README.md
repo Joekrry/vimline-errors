@@ -118,10 +118,11 @@ Key options (`:help vimline-errors-config` for the rest):
 
 ## One-keystroke fixes
 
-When the built-in source runs **gcc/g++** (C/C++), vimline-errors reads the
-machine-applicable fix-its gcc emits and lets you apply them with a single
-keystroke - insert a missing token, rename to a "did you mean" suggestion, or
-remove a token. No other plain-Vim diagnostic plugin applies these for you.
+Every built-in language exposes an inline fix action. For **gcc/g++** (C/C++),
+vimline-errors uses the precise machine-applicable fix-it emitted by the
+compiler: insert a missing token, rename to a "did you mean" suggestion, or
+remove a token. Other language runtimes do not emit structured edits, so their
+explicit fallback is `comment out line`; native compiler edits always win.
 
 A diagnostic that carries a fix advertises it inline with a wrench glyph and a
 short label:
@@ -136,6 +137,11 @@ mapping (no default key is taken):
 ```vim
 nmap <leader>f <Plug>(vimline-errors-fix)
 ```
+
+The recommended fix-it keybinding is therefore **`<leader>f`**. With Vim's
+default leader (`\`), press **`\f`**. If you set `mapleader` (for example to
+Space), press that leader followed by `f`. The plugin intentionally does not
+create this binding automatically, so add the line above to your vimrc.
 
 The fix is applied against the buffer snapshot the checker last ran on. If
 you've edited since that check, the apply is **refused** and a fresh check runs
@@ -227,9 +233,9 @@ These will be developed as I continue building it. For now, feel free to contrib
 
 - **Errors, not lint.** Built-in mode catches errors the compiler/interpreter
   reports; it doesn't do style/warning linting (use `source: 'ale'` for that).
-- **Fix-its are gcc/g++ only** (C/C++) for now, single-line, and assume
-  ASCII columns - fine for the common cases (insert punctuation, rename an
-  identifier). Rust/clang JSON fix-its are planned.
+- **Structured fix-its are gcc/g++ only** (C/C++). Other built-in languages
+  offer a clearly labelled `comment out line` fallback. Fixes are single-line
+  and use byte columns.
 - **Syntax errors are one-at-a-time** for interpreted languages (the parser
   stops at the first). Compiled languages (C/C++) report several at once.
 - **EOF errors** (e.g. a missing `fi`/`}` reported "at end of file") land on a

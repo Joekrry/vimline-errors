@@ -26,22 +26,13 @@ var hadAleVtCursor: bool = false
 var savedAleVtCursor: any = null
 var warnedNoAle: bool = false
 
-# Built-in-source state: diagnostics collected per buffer, and the running
-# checker job / debounce timer per buffer (so a new edit supersedes an old run).
 var diagnostics: dict<list<dict<any>>> = {}
 var checkJobs: dict<job> = {}
 var checkTimers: dict<number> = {}
-# The buffer's changedtick at the moment its lines were snapshotted for the
-# in-flight check (checkTick), and the tick the currently-published diagnostics
-# were computed against (diagTick). Fix-it columns are only valid against that
-# snapshot, so ApplyFix refuses when the buffer has changed since.
 var checkTick: dict<number> = {}
 var diagTick: dict<number> = {}
 
-# ---------------------------------------------------------------------------
 # Config / setup
-# ---------------------------------------------------------------------------
-
 def ApplyConfig(userConfig: dict<any>): void
   var merged = Cfg.GetDefaults()
   if has_key(userConfig, 'preset')
@@ -73,9 +64,7 @@ export def GetConfig(): dict<any>
   return deepcopy(config)
 enddef
 
-# ---------------------------------------------------------------------------
 # Highlights / text-property types
-# ---------------------------------------------------------------------------
 
 export def OnColorScheme(): void
   DefineHighlights()
@@ -103,9 +92,7 @@ def DefinePropTypes(): void
   endfor
 enddef
 
-# ---------------------------------------------------------------------------
 # Diagnostic sources
-# ---------------------------------------------------------------------------
 
 def ShouldSkipBuffer(bufnr: number): bool
   var ft = getbufvar(bufnr, '&filetype')
@@ -157,12 +144,8 @@ def GetDiagnostics(bufnr: number): list<dict<any>>
   return SeverityFilter(get(diagnostics, string(bufnr), []))
 enddef
 
-# ---------------------------------------------------------------------------
 # Built-in checker source (runs the language's own compiler/interpreter)
-# ---------------------------------------------------------------------------
-
 def FinishCheck(bufnr: number, thisJob: job, tmpfile: string, parser: string, output: list<string>): void
-  delete(tmpfile)
   var key = string(bufnr)
   # A superseded check's exit callback still fires after job_stop(), carrying
   # stale output. Only the buffer's current job may publish results, otherwise
@@ -170,13 +153,16 @@ def FinishCheck(bufnr: number, thisJob: job, tmpfile: string, parser: string, ou
   # blind remove() would throw E716 on the second callback, aborting the render
   # that clears the error. Ignore anything that is not the current job.
   if !has_key(checkJobs, key) || checkJobs[key] != thisJob
+    delete(tmpfile)
     return
   endif
   checkJobs->remove(key)
   if !bufexists(bufnr)
+    delete(tmpfile)
     return
   endif
   diagnostics[key] = Checkers.Parse(parser, output, tmpfile)
+  delete(tmpfile)
   diagTick[key] = get(checkTick, key, -1)
   if enabled
     RenderBuffer(bufnr)
@@ -308,10 +294,7 @@ export def ApplyFix(): void
   RunCheck(bufnr)
 enddef
 
-# ---------------------------------------------------------------------------
 # Rendering
-# ---------------------------------------------------------------------------
-
 def IconFor(type: string): string
   var icon = type ==# 'E' ? config.signs.error
     : type ==# 'W' ? config.signs.warn
@@ -475,18 +458,11 @@ def ClearAll(): void
   endfor
 enddef
 
-# ---------------------------------------------------------------------------
 # ALE virtualtext hand-off (avoid duplicate rendering of the same info)
-# ---------------------------------------------------------------------------
-
 def SaveAndDisableAleVirtualtext(): void
   if config.source !=# 'ale' || !config.manage_ale_virtualtext
     return
   endif
-  # Only capture the user's value on the first override. Without this guard a
-  # redundant Enable() (e.g. Setup() already enables, then :VimlineErrors
-  # enable) would save our own 'disabled' sentinel over their real setting and
-  # never restore it on Disable().
   if aleVtOverridden
     return
   endif
@@ -508,9 +484,7 @@ def RestoreAleVirtualtext(): void
   aleVtOverridden = false
 enddef
 
-# ---------------------------------------------------------------------------
 # Public control API
-# ---------------------------------------------------------------------------
 
 def CheckAll(): void
   if config.source !=# 'builtin'
@@ -580,9 +554,7 @@ export def Command(action: string): void
   endif
 enddef
 
-# ---------------------------------------------------------------------------
 # Autocmd entry points
-# ---------------------------------------------------------------------------
 
 export def OnAleLintPost(): void
   if enabled && config.source ==# 'ale'
@@ -617,7 +589,10 @@ export def OnTextChanged(): void
 enddef
 
 export def OnCursorMoved(): void
-  if !enabled
+  # Persistent mode is buffer-scoped and independent of cursor position. Do
+  # not clear/re-add its text properties on every move: that caused needless
+  # redraws and could make diagnostics appear to behave like hover text.
+  if !enabled || !config.cursor_only
     return
   endif
   var bufnr = bufnr('%')

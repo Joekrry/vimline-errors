@@ -77,6 +77,47 @@ def FixLabel(fix: dict<any>): string
   return $'replace with "{shown}"'
 enddef
 
+# Most interpreters only report syntax errors; unlike gcc they do not emit a
+# machine-readable edit. Still provide a safe, explicit escape hatch for every
+# supported language by offering to comment out the offending line. Native
+# compiler fix-its always win, and this fallback is deliberately labelled so
+# the user knows exactly what will happen before applying it.
+def AddFallbackFixes(parser: string, items: list<dict<any>>, tmpfile: string): list<dict<any>>
+  var comment = get({
+    python: '#',
+    node: '//',
+    bash: '#',
+    perl: '#',
+    lua: '--',
+    gcc: '//',
+  }, parser, '')
+  if empty(comment) || !filereadable(tmpfile)
+    return items
+  endif
+  var source = readfile(tmpfile)
+  for item in items
+    if has_key(item, 'fix')
+      continue
+    endif
+    var lnum = get(item, 'lnum', 0)
+    if lnum < 1 || lnum > len(source)
+      continue
+    endif
+    var original = source[lnum - 1]
+    var indent = matchstr(original, '^\s*')
+    var body = strpart(original, strlen(indent))
+    item.fix = {
+      lnum: lnum,
+      col: 1,
+      end_lnum: lnum,
+      end_col: strlen(original) + 1,
+      replacement: indent .. comment .. ' ' .. body,
+      label: 'comment out line',
+    }
+  endfor
+  return items
+enddef
+
 # gcc/g++ diagnostics, plus machine-readable fix-its emitted by
 # -fdiagnostics-parseable-fixits:
 #   "file.c:LINE:COL: error|warning: message"
@@ -194,18 +235,21 @@ enddef
 # colourise diagnostics even when writing to a pipe.
 export def Parse(parser: string, lines: list<string>, tmpfile: string): list<dict<any>>
   var clean = map(copy(lines), (_, l) => StripAnsi(l))
+  var items: list<dict<any>>
   if parser ==# 'gcc'
-    return ParseGcc(clean)
+    items = ParseGcc(clean)
   elseif parser ==# 'python'
-    return ParsePython(clean, tmpfile)
+    items = ParsePython(clean, tmpfile)
   elseif parser ==# 'node'
-    return ParseNode(clean, tmpfile)
+    items = ParseNode(clean, tmpfile)
   elseif parser ==# 'bash'
-    return ParseBash(clean)
+    items = ParseBash(clean)
   elseif parser ==# 'perl'
-    return ParsePerl(clean)
+    items = ParsePerl(clean)
   elseif parser ==# 'lua'
-    return ParseLua(clean)
+    items = ParseLua(clean)
+  else
+    items = []
   endif
-  return []
+  return AddFallbackFixes(parser, items, tmpfile)
 enddef
